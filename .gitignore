@@ -10,3 +10,10 @@ test-results/
 coverage/
 graphify-out/
 .claude/settings.local.json
+
+# Video project: frames are recaptured with marketing/video/capture.mjs
+marketing/video/out/
+marketing/video/public/*.png
+
+# Keep private marketing source files out of the repository.
+/marketing/

@@ -1,7 +1,26 @@
-# FilRouge
+<p align="center">
+  <img src="./docs/media/filrouge-mvp-poster.png" alt="FilRouge — Note it once. Recall it when it matters." width="100%" />
+</p>
 
-**Note it once. Recall it when it matters.** A smart everyday vault: write one sentence about a warranty, a remedy that
-works, a spare-part reference or a gift idea, and FilRouge files it in the right pillar and brings it back on time.
+<h1 align="center">FilRouge</h1>
+
+<p align="center"><strong>Note it once. Recall it when it matters.</strong></p>
+
+<p align="center">
+  FilRouge is a private, smart everyday vault for the details worth remembering: warranties, remedies that work,
+  spare-part references, important dates, and gift ideas.
+</p>
+
+<p align="center">
+  <video controls playsinline width="420" poster="./docs/media/filrouge-mvp-poster.png">
+    <source src="./docs/media/filrouge-mvp-45s-1x1.mp4" type="video/mp4">
+    Your browser does not support embedded video.
+  </video>
+</p>
+
+<p align="center">
+  <a href="./docs/media/filrouge-mvp-45s-1x1.mp4">Open or download the 45-second demo</a>
+</p>
 
 Next.js 15 (App Router, Server Actions) · TypeScript strict · Tailwind CSS 4 · PostgreSQL + Prisma 6 · Better Auth
 (email + password, passkeys, TOTP 2FA, Google) · Zod 4 · Resend · Vitest · Playwright.
