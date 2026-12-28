@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { AppearanceForm, DataPanel, NotificationsForm, PasskeysPanel, ProfileForm, SessionsPanel, TwoFactorPanel } from "@/components/Settings";
 import { AUDIT_LABEL } from "@/lib/audit";
 import { db } from "@/lib/db";
-import { requireVaultUser } from "@/lib/session";
+import { countDemoNotes } from "@/lib/dal/notes";
+import { requireVaultMember } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -24,14 +25,15 @@ function Section({ id, title, description, children }: { id: string; title: stri
 const when = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 
 export default async function SettingsPage() {
-  const { user, session } = await requireVaultUser();
+  const { session, ctx } = await requireVaultMember();
+  const user = session.user;
   const [profile, passwordAccounts, demoCount, audits] = await Promise.all([
     db.user.findUniqueOrThrow({
       where: { id: user.id },
       select: { name: true, email: true, theme: true, emailReminders: true, reminderLeadDays: true, twoFactorEnabled: true },
     }),
     db.account.count({ where: { userId: user.id, providerId: "credential", password: { not: null } } }),
-    db.note.count({ where: { userId: user.id, isDemo: true } }),
+    countDemoNotes(ctx),
     db.auditLog.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 30 }),
   ]);
   const hasPassword = passwordAccounts > 0;
@@ -69,7 +71,7 @@ export default async function SettingsPage() {
         <TwoFactorPanel enabled={profile.twoFactorEnabled} hasPassword={hasPassword} />
         <hr className="border-line" />
         <h3 className="text-sm font-semibold">Active sessions</h3>
-        <SessionsPanel currentSessionId={session.id} />
+        <SessionsPanel currentSessionId={session.session.id} />
       </Section>
 
       <Section id="notifications" title="Notifications" description="Calm, single emails — never a newsletter.">

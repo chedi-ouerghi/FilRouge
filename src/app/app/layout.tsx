@@ -6,13 +6,14 @@ import { CATEGORIES, type CategoryKey } from "@/lib/categories";
 import { noteSummaries } from "@/lib/dal/notes";
 import { db } from "@/lib/db";
 import { radarStats } from "@/lib/radar";
-import { requireVaultUser } from "@/lib/session";
+import { requireVaultMember } from "@/lib/session";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  const { user } = await requireVaultUser();
+  const { session, ctx } = await requireVaultMember();
+  const user = session.user;
   const [profile, summaries] = await Promise.all([
     db.user.findUniqueOrThrow({ where: { id: user.id }, select: { name: true, theme: true, twoFactorEnabled: true } }),
-    noteSummaries(user.id),
+    noteSummaries(ctx),
   ]);
   const perPillar = Object.fromEntries(CATEGORIES.map((c) => [c, summaries.filter((s) => s.category === c).length])) as Record<CategoryKey, number>;
   const shell = {

@@ -23,6 +23,14 @@ async function createUser(): Promise<TestUser> {
   return user;
 }
 
+/** The test database has row-level security on: read tenant rows as the system would. */
+async function asSystem<T>(fn: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<T>): Promise<T> {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('app.rls_bypass', 'on', true)`;
+    return fn(tx);
+  });
+}
+
 async function signIn(page: Page, user: TestUser, origin: string) {
   const res = await page.request.post("/api/auth/sign-in/email", { data: { email: user.email, password: user.password }, headers: { origin } });
   expect(res.status()).toBe(200);
@@ -196,6 +204,6 @@ test("import rejects hostile files and leaves the vault untouched", async ({ pag
     await file.setInputFiles({ name, mimeType: "application/json", buffer });
     await expect(page.getByText(message)).toBeVisible();
   }
-  expect(await db.note.count({ where: { userId: user.id } })).toBe(8);
+  expect(await asSystem((tx) => tx.note.count({ where: { createdById: user.id } }))).toBe(8);
   expect(({} as Record<string, unknown>).isAdmin).toBeUndefined();
 });

@@ -15,7 +15,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx --conditions=react-server prisma/seed.ts",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "db:reencrypt": "tsx --conditions=react-server scripts/reencrypt.ts"
   },
   "prisma": {
     "seed": "tsx --conditions=react-server prisma/seed.ts"

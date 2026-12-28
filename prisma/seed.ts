@@ -9,6 +9,7 @@ async function main() {
   const { hashPassword } = await import("better-auth/crypto");
   const { db } = await import("../src/lib/db");
   const { ensureDemoSeeded } = await import("../src/lib/dal/notes");
+  const { resolveContext } = await import("../src/lib/dal/orgs");
 
   const email = (process.env.SEED_EMAIL || "demo@filrouge.local").trim().toLowerCase();
   const password = process.env.SEED_PASSWORD || randomBytes(15).toString("base64url");
@@ -27,7 +28,7 @@ async function main() {
         accounts: { create: { id: randomUUID(), accountId: id, providerId: "credential", password: await hashPassword(password) } },
       },
     });
-    await ensureDemoSeeded(id);
+    await ensureDemoSeeded(await resolveContext(id, "Alex Martin"));
     console.log(`Seeded ${email} with 8 demo notes.`);
     if (!process.env.SEED_PASSWORD) console.log(`Generated password (shown once): ${password}`);
   } finally {

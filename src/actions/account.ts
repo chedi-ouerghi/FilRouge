@@ -6,12 +6,14 @@ import { failure, type ActionResult } from "@/lib/action-result";
 import { auditRequest } from "@/lib/audit";
 import { auth } from "@/lib/auth";
 import { clearDemoNotes, importNotes } from "@/lib/dal/notes";
+import { orgsBlockingAccountDeletion, purgeOrganization } from "@/lib/dal/orgs";
+import { personalOrgId } from "@/lib/tenancy";
 import { db } from "@/lib/db";
 import { log } from "@/lib/logger";
 import { throttle } from "@/lib/rate-limit";
 import { requestId } from "@/lib/request";
 import { deleteAccountInput, exportFile, notificationPrefs, profileInput, themeInput } from "@/lib/schemas";
-import { requireUser } from "@/lib/session";
+import { requireMember, requireUser } from "@/lib/session";
 
 const THEME_COOKIE = "fr-theme";
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
@@ -57,8 +59,9 @@ export async function saveNotificationsAction(raw: unknown): Promise<ActionResul
 
 export async function clearDemoAction(): Promise<ActionResult<number>> {
   try {
-    const { user } = await requireUser();
-    const count = await clearDemoNotes(user.id);
+    const { session, ctx } = await requireMember();
+    const user = session.user;
+    const count = await clearDemoNotes(ctx);
     await auditRequest(user.id, "DEMO_CLEARED");
     revalidatePath("/app", "layout");
     return { ok: true, data: count };
@@ -69,7 +72,8 @@ export async function clearDemoAction(): Promise<ActionResult<number>> {
 
 export async function importAction(formData: FormData): Promise<ActionResult<number>> {
   try {
-    const { user } = await requireUser();
+    const { session, ctx } = await requireMember();
+    const user = session.user;
     if (!(await throttle(`import:${user.id}`, 5, 3_600_000))) {
       return { ok: false, error: "Too many imports in the last hour. Please try again later." };
     }
@@ -84,7 +88,7 @@ export async function importAction(formData: FormData): Promise<ActionResult<num
     }
     const parsed = exportFile.safeParse(json);
     if (!parsed.success) return { ok: false, error: "This doesn't look like a FilRouge export (version 1)." };
-    const count = await importNotes(user.id, parsed.data);
+    const count = await importNotes(ctx, parsed.data);
     await auditRequest(user.id, "IMPORT");
     revalidatePath("/app", "layout");
     return { ok: true, data: count };
@@ -93,7 +97,10 @@ export async function importAction(formData: FormData): Promise<ActionResult<num
   }
 }
 
-/** Hard-deletes the account and every row that belongs to it (FK cascades, one transaction). */
+/**
+ * Hard-deletes the account and its personal space. Organizations keep everything: notes stay (author set
+ * to null), memberships go, and an account that is the last owner of an organization can't be deleted (R12).
+ */
 export async function deleteAccountAction(raw: unknown): Promise<ActionResult> {
   try {
     const { user, session } = await requireUser();
@@ -113,7 +120,13 @@ export async function deleteAccountAction(raw: unknown): Promise<ActionResult> {
       return { ok: false, error: "For your safety, sign in again and delete your account within 15 minutes." };
     }
 
+    const blocking = await orgsBlockingAccountDeletion(user.id);
+    if (blocking.length) {
+      return { ok: false, error: `You're the only owner of ${blocking.join(", ")}. Make someone else owner or delete the organization first.` };
+    }
+
     await auth.api.signOut({ headers: h });
+    await purgeOrganization(personalOrgId(user.id)).catch(() => undefined);
     await db.$transaction([
       db.loginGuard.deleteMany({ where: { email: user.email } }),
       db.user.delete({ where: { id: user.id } }),

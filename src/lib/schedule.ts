@@ -43,5 +43,52 @@ export function deriveSchedule(
   return { dueAt: due, remindAt: remind };
 }
 
-// shortcut: reminders fire at 08:00 UTC on the reminder day; store a per-user timezone to fire at local morning.
-export const reminderFireAt = (remindAt: Date) => new Date(startOfDay(remindAt).getTime() + 8 * 3_600_000);
+// ── Time zones (R5) ──────────────────────────────────────────────────────────
+// Dates stay calendar days (00:00 UTC); a reminder fires at 08:00 local time in the organization's zone,
+// stored as a UTC instant. No dependency: Intl knows the IANA database.
+
+export const DEFAULT_TIME_ZONE = "Africa/Tunis";
+export const REMINDER_LOCAL_HOUR = 8;
+
+export function isValidTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Offset of `tz` from UTC at `instant`, in milliseconds (positive east of Greenwich). */
+export function timeZoneOffsetMs(instant: Date, tz: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(instant);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+  const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+  return asUtc - Math.floor(instant.getTime() / 1000) * 1000;
+}
+
+/** The UTC instant of a wall-clock time on a calendar day in `tz` (DST-safe: re-checks the offset). */
+export function zonedTime(day: Date, hour: number, tz: string): Date {
+  const d = startOfDay(day);
+  const wall = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), hour);
+  let utc = wall - timeZoneOffsetMs(new Date(wall), tz);
+  utc = wall - timeZoneOffsetMs(new Date(utc), tz);
+  return new Date(utc);
+}
+
+/** Today's calendar day in `tz` (as 00:00 UTC, like every date in FilRouge). */
+export function todayIn(tz: string, now = new Date()): Date {
+  return startOfDay(new Date(now.getTime() + timeZoneOffsetMs(now, tz)));
+}
+
+/** A reminder fires at 08:00 in the organization's time zone on its reminder day. */
+export const reminderFireAt = (remindAt: Date, timeZone: string = DEFAULT_TIME_ZONE) => zonedTime(remindAt, REMINDER_LOCAL_HOUR, timeZone);

@@ -5,7 +5,7 @@ import { categoryFromSlug, PILLARS, type CategoryKey } from "@/lib/categories";
 import { listNotes } from "@/lib/dal/notes";
 import { db } from "@/lib/db";
 import { PILLAR_FILTERS, type NoteView } from "@/lib/note-view";
-import { requireVaultUser } from "@/lib/session";
+import { requireVaultMember } from "@/lib/session";
 
 export async function generateMetadata({ params }: { params: Promise<{ pillar: string }> }): Promise<Metadata> {
   const category = categoryFromSlug((await params).pillar);
@@ -41,9 +41,10 @@ export default async function PillarPage({
 }) {
   const category = categoryFromSlug((await params).pillar);
   if (!category) notFound();
-  const { user } = await requireVaultUser();
+  const { session, ctx } = await requireVaultMember();
+  const user = session.user;
   const [notes, prefs, sp] = await Promise.all([
-    listNotes(user.id, { category }),
+    listNotes(ctx, { category }),
     db.user.findUniqueOrThrow({ where: { id: user.id }, select: { reminderLeadDays: true } }),
     searchParams,
   ]);

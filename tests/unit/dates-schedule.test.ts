@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addMonths, daysUntil, formatDate, formatDayMonth, formatLong, isoDate, nextYearly, parseIsoDate, relativeDays } from "@/lib/dates";
-import { deriveSchedule, reminderFireAt, thingExpiry } from "@/lib/schedule";
+import { deriveSchedule, isValidTimeZone, reminderFireAt, thingExpiry, todayIn } from "@/lib/schedule";
 
 const now = new Date("2026-11-27T22:30:00Z");
 
@@ -77,6 +77,33 @@ describe("deriveSchedule", () => {
   });
 
   it("fires reminders at 08:00 UTC on the reminder day", () => {
-    expect(reminderFireAt(new Date("2026-12-01T00:00:00Z")).toISOString()).toBe("2026-12-01T08:00:00.000Z");
+    expect(reminderFireAt(new Date("2026-12-01T00:00:00Z"), "UTC").toISOString()).toBe("2026-12-01T08:00:00.000Z");
+  });
+});
+
+describe("organization time zones (R5)", () => {
+  it("fires at 08:00 local time in the organization's zone, stored in UTC", () => {
+    // Tunis is UTC+1 all year (no daylight saving).
+    expect(reminderFireAt(new Date("2026-12-01T00:00:00Z"), "Africa/Tunis").toISOString()).toBe("2026-12-01T07:00:00.000Z");
+    expect(reminderFireAt(new Date("2026-07-01T00:00:00Z"), "Africa/Tunis").toISOString()).toBe("2026-07-01T07:00:00.000Z");
+  });
+
+  it("follows daylight saving where the zone has it", () => {
+    expect(reminderFireAt(new Date("2026-01-15T00:00:00Z"), "Europe/Paris").toISOString()).toBe("2026-01-15T07:00:00.000Z");
+    expect(reminderFireAt(new Date("2026-07-15T00:00:00Z"), "Europe/Paris").toISOString()).toBe("2026-07-15T06:00:00.000Z");
+    // The day the clocks go forward (29 March 2026) is still 08:00 local.
+    expect(reminderFireAt(new Date("2026-03-29T00:00:00Z"), "Europe/Paris").toISOString()).toBe("2026-03-29T06:00:00.000Z");
+  });
+
+  it("knows which calendar day it is in a zone", () => {
+    const lateEvening = new Date("2026-12-31T23:30:00Z");
+    expect(isoDate(todayIn("Africa/Tunis", lateEvening))).toBe("2027-01-01");
+    expect(isoDate(todayIn("UTC", lateEvening))).toBe("2026-12-31");
+    expect(isoDate(todayIn("America/New_York", lateEvening))).toBe("2026-12-31");
+  });
+
+  it("rejects unknown zones", () => {
+    expect(isValidTimeZone("Africa/Tunis")).toBe(true);
+    expect(isValidTimeZone("Mars/Olympus")).toBe(false);
   });
 });
