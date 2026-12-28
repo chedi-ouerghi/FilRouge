@@ -278,7 +278,7 @@ export async function cancelOrganizationDeletion(ctx: TenantCtx): Promise<void> 
  * any copy of its ciphertext (backups) is unreadable (crypto-erasure).
  */
 export async function purgeOrganization(organizationId: string): Promise<void> {
-  await withSystem((tx) => tx.organization.delete({ where: { id: organizationId } }).then(() => undefined), { purge: true });
+  await withSystem((tx) => tx.organization.deleteMany({ where: { id: organizationId } }).then(() => undefined), { purge: true });
 }
 
 /** Scheduled job (called from the cron route). */

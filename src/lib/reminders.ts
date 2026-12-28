@@ -83,7 +83,7 @@ async function build(tx: Tx, r: Claimed, now: Date): Promise<Built> {
     include: { asset: { select: { id: true, name: true, status: true } }, organization: { select: { name: true, status: true } } },
   });
   if (!deadline || deadline.organization.status !== "ACTIVE") return { skip: "deadline_gone" };
-  if (deadline.status !== "PLANNED" && deadline.status !== "POSTPONED") return { skip: "deadline_handled" };
+  if (deadline.status !== "PLANNED") return { skip: "deadline_handled" };
   if (deadline.asset.status === "RETIRED") return { skip: "asset_retired" };
   const escalation = (r.offsetDays ?? 0) > 0;
   const sentence = `${deadline.label} — ${deadline.asset.name}, due ${formatDate(deadline.dueOn)}`;
