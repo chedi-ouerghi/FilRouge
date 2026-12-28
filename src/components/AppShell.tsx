@@ -1,5 +1,5 @@
 "use client";
-import { Archive, ArrowUpRight, LayoutGrid, Menu, Radar, Search, User, X } from "lucide-react";
+import { Archive, ArrowUpRight, Building2, ClipboardList, LayoutGrid, Menu, Radar, ScrollText, Search, User, Wrench, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -13,6 +13,8 @@ import { cn } from "@/lib/cn";
 export type ShellProps = {
   user: { name: string; twoFactorEnabled: boolean };
   counts: { radar: number } & Record<CategoryKey, number>;
+  /** The space the user is working in: personal vault or a team organization. */
+  org: { name: string; personal: boolean; canAudit: boolean; pillars: CategoryKey[] };
 };
 
 function NavItem({
@@ -62,10 +64,29 @@ function NavItem({
   );
 }
 
-function NavContent({ user, counts, compact, onNavigate }: ShellProps & { compact: boolean; onNavigate?: () => void }) {
+function NavContent({ user, counts, org, compact, onNavigate }: ShellProps & { compact: boolean; onNavigate?: () => void }) {
   const hide = compact ? "hidden xl:flex" : "flex";
   return (
     <>
+      <Link
+        href="/app/org"
+        onClick={onNavigate}
+        aria-label={compact ? `Space: ${org.name}` : undefined}
+        className={cn("flex min-h-11 items-center gap-2.5 rounded-[10px] border border-line px-2.5 text-sm hover:bg-subtle", compact && "justify-center xl:justify-start")}
+      >
+        <Building2 size={16} className="text-muted" aria-hidden="true" />
+        <span className={cn("min-w-0 flex-col", hide)}>
+          <span className="truncate font-semibold">{org.name}</span>
+          <span className="text-[11px] text-muted">{org.personal ? "Personal space · switch" : "Organization · switch"}</span>
+        </span>
+      </Link>
+      {!org.personal && (
+        <nav aria-label="Registry" className="flex flex-col gap-0.5">
+          <NavItem href="/app/assets" label="Equipment" icon={<Wrench size={16} className="text-accent" aria-hidden="true" />} compact={compact} onNavigate={onNavigate} />
+          <NavItem href="/app/requests" label="Requests" icon={<ClipboardList size={16} className="text-muted" aria-hidden="true" />} compact={compact} onNavigate={onNavigate} />
+          {org.canAudit && <NavItem href="/app/audit" label="Audit trail" icon={<ScrollText size={16} className="text-muted" aria-hidden="true" />} compact={compact} onNavigate={onNavigate} />}
+        </nav>
+      )}
       <nav aria-label="Main" className="flex flex-col gap-0.5">
         <NavItem
           href="/app"
@@ -76,7 +97,7 @@ function NavContent({ user, counts, compact, onNavigate }: ShellProps & { compac
           compact={compact}
           onNavigate={onNavigate}
         />
-        {PILLAR_LIST.map((p) => (
+        {PILLAR_LIST.filter((p) => org.pillars.includes(p.key)).map((p) => (
           <NavItem
             key={p.key}
             href={`/app/${p.slug}`}

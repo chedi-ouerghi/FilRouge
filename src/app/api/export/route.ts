@@ -1,6 +1,8 @@
 import { audit } from "@/lib/audit";
 import { auth } from "@/lib/auth";
 import { exportNotes } from "@/lib/dal/notes";
+import { resolveContext } from "@/lib/dal/orgs";
+import { db } from "@/lib/db";
 import { isoDate } from "@/lib/dates";
 import { env } from "@/lib/env";
 import { errorFields, log } from "@/lib/logger";
@@ -13,7 +15,9 @@ export async function GET(req: Request) {
   const session = await auth.api.getSession({ headers: req.headers });
   if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
-    const data = await exportNotes(session.user.id);
+    const user = await db.user.findUnique({ where: { id: session.user.id }, select: { lastOrganizationId: true } });
+    const ctx = await resolveContext(session.user.id, session.user.name, user?.lastOrganizationId);
+    const data = await exportNotes(ctx);
     await audit(session.user.id, "EXPORT", { ip: clientIp(req.headers), userAgent: req.headers.get("user-agent") });
     return new Response(JSON.stringify(data, null, 2), {
       headers: {

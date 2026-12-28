@@ -22,6 +22,29 @@
   <a href="./docs/media/filrouge-mvp-45s-1x1.mp4">Open or download the 45-second demo</a>
 </p>
 
+## FilRouge Pro (B2B, branch `b2b`)
+
+FilRouge now also runs as **FilRouge Pro**: the registry of an SME's equipment, warranties, maintenance contracts,
+insurance and mandatory inspections, with the intervention requests that go with them. Every account keeps its private
+personal space (Health and People never leave it) and can work in one or more organizations.
+
+The workflow: a member pastes an invoice line → the parser proposes an **equipment draft** with a proposed coverage →
+a manager checks it and puts it **in service**, which plans the **deadlines** and **reminders** (J-30, J-7, J0, J+7
+escalation, at 08:00 in the organization's time zone) → each deadline is **renewed, postponed or let expire** with a
+reason → a breakdown becomes an **intervention request** whose coverage decision is frozen at submission, approved
+automatically under coverage or under the threshold, otherwise by **another** manager → vendor → **closed** with the
+real cost and a document. Every step lands in an append-only **audit trail**.
+
+- Rules R1–R14, roles and state machines: [`docs/b2b/business-rules.md`](docs/b2b/business-rules.md)
+- Decisions: [`docs/adr/`](docs/adr) (target, own tenancy model, row-level security, organization keys, reminder outbox)
+- What changed, phase by phase: [`CHANGELOG.md`](CHANGELOG.md)
+
+Upgrading an existing database: back it up, `pnpm db:deploy` (each account gets a personal organization, nothing is
+deleted), then `pnpm db:reencrypt` to move notes to organization keys (resumable). The app's database role must not be
+a superuser: row-level security doesn't apply to superusers.
+
+---
+
 Next.js 15 (App Router, Server Actions) · TypeScript strict · Tailwind CSS 4 · PostgreSQL + Prisma 6 · Better Auth
 (email + password, passkeys, TOTP 2FA, Google) · Zod 4 · Resend · Vitest · Playwright.
 
@@ -34,7 +57,7 @@ Requirements: Node 20+ (tested on 24), pnpm 10, Docker.
 ```bash
 pnpm install
 cp .env.example .env          # then fill BETTER_AUTH_SECRET, ENCRYPTION_KEY, CRON_SECRET (see below)
-docker compose up -d          # Postgres 17 on localhost:5433
+docker compose up -d          # Postgres 17 on localhost:5433 (app role "filrouge", not a superuser)
 pnpm db:deploy                # apply migrations
 pnpm db:seed                  # optional: demo@filrouge.local with 8 demo notes
 pnpm dev                      # http://localhost:3000
@@ -64,12 +87,14 @@ with a missing or malformed secret.
 | `pnpm db:migrate` | Create a new migration in development |
 | `pnpm db:deploy` | Apply migrations (CI / production) |
 | `pnpm db:seed` | Seed a verified demo account |
+| `pnpm db:reencrypt` | Move notes to their organization's current key (after the B2B migration and after a key rotation). Safe to stop and rerun |
 
 First Playwright run: `pnpm exec playwright install chromium`.
 
 ## Deploying (Vercel + managed Postgres)
 
-1. Create a Postgres database (Neon, Supabase, RDS…) and set `DATABASE_URL`.
+1. Create a Postgres database (Neon, Supabase, RDS…) and set `DATABASE_URL` with a role that is **not** a superuser and
+   has no `BYPASSRLS` (the server logs `db.rls_bypassed` at boot otherwise).
 2. Set every variable from `.env.example` in the project settings. In production use `EMAIL_TRANSPORT="resend"` with
    `RESEND_API_KEY` and a verified `EMAIL_FROM` domain, and a real `SUPPORT_EMAIL` (shown on /privacy, /terms and
    security.txt). `BETTER_AUTH_URL` must be the public `https://` origin (it also sets the passkey RP ID). The server
@@ -107,18 +132,18 @@ with throwaway secrets; Dependabot opens weekly update PRs. The launch plan and 
 
 | Requirement | Where |
 |---|---|
-| Authorization on every query | `src/lib/dal/notes.ts` — every function takes the session user id and filters `where: { id, userId }`; another user's note is indistinguishable from a missing one. Proven in `tests/integration/authorization.test.ts` (read, edit, pin, archive, review, delete, export, import). |
+| Authorization on every query | Every data-layer function takes a tenant context built from the session and a `Member` row, runs in `withTenant` (permission matrix `src/lib/authz.ts`) and filters on the organization; another organization's row is indistinguishable from a missing one. Second barrier: PostgreSQL row-level security (ADR 0003). Proven in `tests/integration/*.test.ts` and `e2e/b2b.spec.ts`. |
 | Sessions | Better Auth: HttpOnly, `SameSite=Lax`, `Secure` on https; new session per sign-in; enabling/disabling 2FA rotates the session; "Sign out everywhere"; 30-day trusted-device cookie for 2FA. |
 | Passwords | 12–128 characters, Better Auth scrypt, Have I Been Pwned k-anonymity range check on sign-up / reset / change (fails closed if HIBP is unreachable), no hints. |
 | Brute force | Per-IP limits in Postgres (Better Auth `rateLimit`, `storage: "database"`) on sign-in, sign-up, reset, 2FA, password checks; per-account limits on sign-up/reset; **5 failed password sign-ins → 15-minute lock + email** (`LoginGuard`); 5 failed 2FA codes → 15-minute lock; capture throttled per user and per IP; import 5/hour. |
-| Encryption at rest | `bodyEnc` and `metaEnc` are AES-256-GCM with a per-user 256-bit data key; the key is wrapped (AES-256-GCM) with `ENCRYPTION_KEY` and stored in `UserKey`. Ciphertexts carry AAD `note:<userId>:<field>` so a blob copied to another user or column fails to decrypt. |
+| Encryption at rest | Note bodies and fields, equipment notes, request descriptions and documents are AES-256-GCM with the organization's versioned data key, wrapped with `ENCRYPTION_KEY` (`OrganizationKey`). AAD `<entity>:<org>:<row>:<field>`: a blob copied to another row, column or organization fails (ADR 0004). Legacy per-user notes stay readable until `pnpm db:reencrypt` moves them. |
 | Validation / mass assignment | Zod on every Server Action, route and import; strict objects reject unknown keys; the DAL writes explicit field picks only. Meta is validated by a discriminated union **before** encryption and again after decryption. |
 | JSON import | ≤ 5 MB, `version: 1`, strict schema, fresh ids, current user only, one transaction. |
 | Headers | Nonce-based CSP with `strict-dynamic`, `frame-ancestors 'none'`, HSTS (2 years, preload), `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, COOP. |
 | CSRF | Server Actions' built-in origin check + `SameSite=Lax`; `/api/export` verifies `Origin`/`Sec-Fetch-Site`; the cron route takes a bearer secret (constant-time compare). |
 | Secrets & errors | Env validated at boot (names only are printed). Users see generic messages with a short reference; details go to one-line JSON logs with the request id. Note content is never logged. |
 | Privacy | No analytics or third-party scripts. Export everything as JSON. Delete account = re-authenticate (password, or a sign-in within 15 minutes for passwordless accounts), then one transaction hard-deletes the user; every table cascades from `User`. |
-| Audit log | Sign-ins, lockouts, 2FA on/off, password reset, passkey added, sessions revoked, export, import, demo cleared — visible in Settings → Security activity. |
+| Audit log | Security events per user (Settings → Security activity), plus the organization's append-only `AuditEvent` trail: every business change and every refused transition, written in the same transaction, protected by database triggers, kept when a member leaves (`/app/audit`). |
 
 ### Security testing
 
@@ -139,22 +164,33 @@ plaintext; it would not scale to very large vaults, where you'd add a blind inde
 
 ### Key rotation
 
-`ENCRYPTION_KEY` only wraps data keys. To rotate it, unwrap each `UserKey.wrappedDek` with the old key and re-wrap
-with the new one (notes don't need re-encrypting).
+An owner can rotate the organization's key (Organization → Leaving and deleting); then run `pnpm db:reencrypt`.
+`ENCRYPTION_KEY` only wraps data keys: to rotate it, unwrap each `OrganizationKey.wrappedDek` (and legacy
+`UserKey.wrappedDek`) with the old key and re-wrap with the new one.
 
 ## Known limits
 
-- Reminder emails go out at 08:00 UTC on the reminder day; there is no per-user timezone yet.
-- "Days until" is computed on calendar days in UTC, so a date can flip a few hours early or late outside UTC.
-- A reminder whose send succeeds but whose process crashes before returning is not retried (at-most-once by design).
+- Personal-space "days until" labels are still computed on UTC calendar days; reminders use the organization's time zone.
+- Equipment search uses clear-text name, reference, serial and supplier columns; note bodies are still searched by
+  decrypting in memory.
+- After a key rotation, `pnpm db:reencrypt` moves notes only; equipment notes, request descriptions and documents stay
+  readable with their older key version.
+- Documents are stored encrypted in Postgres (5 MB each), not in object storage yet.
+- Not built yet (plan phases 6–7): CSV/Excel import of an existing fleet, onboarding assistant, audit-ready report,
+  billing, internal admin console, 2FA required per organization.
 
 ## Project structure
 
 ```
 prisma/              schema, migrations, seed
 src/middleware.ts    CSP nonce, request id, /app gate
-src/lib/             env, db, crypto, keys, auth, parser, schedule, radar, handover, reminders, rate-limit, dal/
-src/actions/         Server Actions (notes, account)
+src/lib/             env, db, crypto, keys, auth, parser, schedule, radar, handover, reminders, rate-limit
+src/lib/tenancy.ts   withTenant / withSystem (RLS context), personal organization id
+src/lib/authz.ts     the role × permission matrix
+src/lib/workflow.ts  state machines (equipment, intervention requests)
+src/lib/dal/         notes, orgs (members, invitations, deletion), assets (registry, deadlines), interventions
+src/actions/         Server Actions (notes, account, org, registry)
+docs/adr/, docs/b2b/ decisions and business rules
 src/app/             landing, (auth) pages, /app shell + Radar, pillars, archive, search, handover, settings, api/
 src/components/      UI (capture bar, drawer, shell, settings panels…)
 tests/               Vitest unit + integration

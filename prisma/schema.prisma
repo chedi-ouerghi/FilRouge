@@ -54,14 +54,21 @@ model User {
   reminderLeadDays Int       @default(30)
   demoSeededAt     DateTime?
 
-  sessions   Session[]
-  accounts   Account[]
-  passkeys   Passkey[]
-  twoFactors TwoFactor[]
-  notes      Note[]
-  reminders  Reminder[]
-  auditLogs  AuditLog[]
-  key        UserKey?
+  sessions           Session[]
+  accounts           Account[]
+  passkeys           Passkey[]
+  twoFactors         TwoFactor[]
+  /// Last organization the user worked in; always re-checked against Member on every request.
+  lastOrganizationId String?
+
+  notes                  Note[]                @relation("NoteCreatedBy")
+  reminders              Reminder[]
+  auditLogs              AuditLog[]
+  key                    UserKey?
+  memberships            Member[]
+  invitationsSent        Invitation[]          @relation("InvitedBy")
+  assetsOwned            Asset[]               @relation("AssetOwner")
+  interventionsRequested InterventionRequest[] @relation("InterventionRequester")
 }
 
 model Session {
@@ -148,48 +155,188 @@ model RateLimit {
   lastRequest BigInt
 }
 
-// ── FilRouge ─────────────────────────────────────────────────────────────────
+// ── FilRouge: organizations (tenants) ────────────────────────────────────────
+// Every business row carries organizationId. Isolation is enforced twice: in the data layer
+// (src/lib/tenancy.ts, every query filtered by the session's organization) and by PostgreSQL
+// row-level security (see the b2b migrations). Deleting a user never deletes organization data.
+
+enum Role {
+  OWNER
+  ADMIN
+  MANAGER
+  MEMBER
+  VIEWER
+}
+
+enum OrgStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING_DELETION
+}
+
+model Organization {
+  id                  String    @id @default(cuid())
+  name                String    @db.VarChar(120)
+  /// The private space created for every account: the only place HEALTH and PEOPLE notes may live.
+  personal            Boolean   @default(false)
+  status              OrgStatus @default(ACTIVE)
+  /// IANA time zone used for every reminder and due date of this organization.
+  timeZone            String    @default("Africa/Tunis")
+  currency            String    @default("TND") @db.VarChar(3)
+  /// Interventions outside coverage and above this amount need a manager's approval (R7).
+  approvalThreshold   Decimal   @default(500) @db.Decimal(12, 3)
+  deletionScheduledAt DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  members       Member[]
+  invitations   Invitation[]
+  keys          OrganizationKey[]
+  notes         Note[]
+  reminders     Reminder[]
+  auditEvents   AuditEvent[]
+  sites         Site[]
+  assets        Asset[]
+  coverages     Coverage[]
+  deadlines     Deadline[]
+  interventions InterventionRequest[]
+  documents     Document[]
+}
+
+model Member {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           Role
+  createdAt      DateTime     @default(now())
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+model Invitation {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String
+  role           Role
+  /// SHA-256 of the token sent by email; the token itself is never stored.
+  tokenHash      String       @unique
+  invitedById    String?
+  invitedBy      User?        @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, email])
+}
+
+model OrganizationKey {
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  version        Int
+  /// The organization's data key, wrapped (AES-256-GCM) with ENCRYPTION_KEY.
+  wrappedDek     Bytes
+  createdAt      DateTime     @default(now())
+  /// Set when a newer version replaces it; kept until every row is re-encrypted.
+  retiredAt      DateTime?
+
+  @@id([organizationId, version])
+}
+
+/// Business audit trail: append-only (a trigger refuses UPDATE and DELETE), survives member removal.
+model AuditEvent {
+  id             BigInt       @id @default(autoincrement())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// Plain id, no foreign key: the trail outlives the person.
+  actorId        String?
+  action         String       @db.VarChar(80)
+  entity         String       @db.VarChar(40)
+  entityId       String
+  /// Clear-text fields only, never encrypted content.
+  before         Json?
+  after          Json?
+  ip             String?
+  at             DateTime     @default(now())
+
+  @@index([organizationId, at])
+  @@index([organizationId, entity, entityId])
+}
+
+// ── FilRouge: notes (the original vault) ─────────────────────────────────────
 
 model Note {
-  id         String    @id @default(cuid())
-  userId     String
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  category   Category
-  title      String    @db.VarChar(200)
-  /// AES-256-GCM with the user's data key
-  bodyEnc    Bytes
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// Author. Kept as SetNull so a member leaving never deletes shared notes.
+  createdById    String?
+  createdBy      User?        @relation("NoteCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  category       Category
+  title          String       @db.VarChar(200)
+  /// AES-256-GCM with the organization's data key (keyVersion), or the author's legacy key when keyVersion is null
+  bodyEnc        Bytes
   /// AES-256-GCM JSON, validated by the `noteMeta` Zod union before encryption
-  metaEnc    Bytes
-  tags       String[]  @default([])
-  pinned     Boolean   @default(false)
-  archivedAt DateTime?
-  dueAt      DateTime? @db.Date
-  remindAt   DateTime? @db.Date
-  isDemo     Boolean   @default(false)
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  metaEnc        Bytes
+  keyVersion     Int?
+  tags           String[]     @default([])
+  pinned         Boolean      @default(false)
+  archivedAt     DateTime?
+  dueAt          DateTime?    @db.Date
+  remindAt       DateTime?    @db.Date
+  isDemo         Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   reminders Reminder[]
 
-  @@index([userId, category, archivedAt])
-  @@index([userId, dueAt])
-  @@index([userId, pinned])
+  @@index([organizationId, category, archivedAt])
+  @@index([organizationId, dueAt])
+  @@index([organizationId, pinned])
 }
 
-model Reminder {
-  id        String          @id @default(cuid())
-  noteId    String
-  note      Note            @relation(fields: [noteId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  fireAt    DateTime
-  sentAt    DateTime?
-  channel   ReminderChannel @default(EMAIL)
-  createdAt DateTime        @default(now())
+// ── FilRouge: reminders (outbox) ─────────────────────────────────────────────
 
-  @@unique([noteId, fireAt])
-  @@index([sentAt, fireAt])
-  @@index([userId])
+enum ReminderStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+/// One row = one email to one person. Marked SENT only after the provider confirmed (R4).
+model Reminder {
+  id             String          @id @default(cuid())
+  organizationId String
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  noteId         String?
+  note           Note?           @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  deadlineId     String?
+  deadline       Deadline?       @relation(fields: [deadlineId], references: [id], onDelete: Cascade)
+  /// Days relative to the deadline (-30, -7, 0, +7). Null for note reminders.
+  offsetDays     Int?
+  recipientId    String
+  recipient      User            @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  fireAt         DateTime
+  status         ReminderStatus  @default(PENDING)
+  attempts       Int             @default(0)
+  nextAttemptAt  DateTime?
+  claimedAt      DateTime?
+  sentAt         DateTime?
+  lastError      String?         @db.VarChar(300)
+  channel        ReminderChannel @default(EMAIL)
+  createdAt      DateTime        @default(now())
+
+  @@unique([noteId, fireAt, recipientId])
+  @@unique([deadlineId, offsetDays, recipientId])
+  @@index([status, fireAt])
+  @@index([recipientId])
+  @@index([organizationId])
 }
 
 model AuditLog {
@@ -204,6 +351,7 @@ model AuditLog {
   @@index([userId, createdAt])
 }
 
+/// Legacy per-user data key: still read to decrypt notes not yet re-encrypted (keyVersion null).
 model UserKey {
   userId     String   @id
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -225,4 +373,214 @@ model Throttle {
   key         String   @id
   count       Int
   windowStart DateTime
+}
+
+// ── FilRouge Pro: equipment registry and interventions ───────────────────────
+
+enum AssetStatus {
+  DRAFT
+  PENDING_REVIEW
+  IN_SERVICE
+  BROKEN
+  IN_REPAIR
+  RETIRED
+}
+
+enum CoverageKind {
+  WARRANTY
+  MAINTENANCE
+  INSURANCE
+  INSPECTION
+}
+
+/// "Expiring soon" and "expired" are derived from endsOn, never stored.
+enum CoverageStatus {
+  PROPOSED
+  ACTIVE
+  TERMINATED
+}
+
+enum DeadlineKind {
+  COVERAGE_END
+  NOTICE
+  CUSTOM
+}
+
+/// "Upcoming", "due" and "overdue" are derived from dueOn, never stored.
+enum DeadlineStatus {
+  PLANNED
+  HANDLED
+  POSTPONED
+  EXPIRED
+  CANCELLED
+}
+
+enum InterventionStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  AT_VENDOR
+  RESOLVED
+  CLOSED
+}
+
+enum DocumentKind {
+  INVOICE
+  WARRANTY
+  REPORT
+  OTHER
+}
+
+model Site {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String       @db.VarChar(120)
+  address        String?      @db.VarChar(300)
+  archivedAt     DateTime?
+  createdAt      DateTime     @default(now())
+
+  assets Asset[]
+
+  @@unique([organizationId, name])
+}
+
+model Asset {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  siteId         String?
+  site           Site?        @relation(fields: [siteId], references: [id], onDelete: NoAction)
+  /// The member responsible for it; required to go into service (R2).
+  ownerId        String?
+  owner          User?        @relation("AssetOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  name           String       @db.VarChar(200)
+  reference      String?      @db.VarChar(80)
+  serialNumber   String?      @db.VarChar(80)
+  supplier       String?      @db.VarChar(120)
+  purchaseDate   DateTime?    @db.Date
+  status         AssetStatus  @default(DRAFT)
+  /// Free-text notes, encrypted with the organization's key.
+  notesEnc       Bytes?
+  keyVersion     Int?
+  /// The THINGS note it was migrated or captured from, if any.
+  sourceNoteId   String?
+  createdById    String?
+  retiredAt      DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  coverages     Coverage[]
+  deadlines     Deadline[]
+  interventions InterventionRequest[]
+  documents     Document[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, reference])
+  @@index([organizationId, serialNumber])
+}
+
+model Coverage {
+  id               String         @id @default(cuid())
+  organizationId   String
+  organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assetId          String
+  asset            Asset          @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  kind             CoverageKind
+  provider         String?        @db.VarChar(120)
+  contractRef      String?        @db.VarChar(80)
+  startsOn         DateTime       @db.Date
+  endsOn           DateTime       @db.Date
+  /// Notice period before endsOn (termination or renewal notice).
+  noticeDays       Int            @default(0)
+  status           CoverageStatus @default(PROPOSED)
+  /// Filled by the capture parser: a human must confirm it (R3).
+  proposedByParser Boolean        @default(false)
+  createdAt        DateTime       @default(now())
+
+  deadlines     Deadline[]
+  interventions InterventionRequest[]
+
+  @@index([organizationId, assetId])
+  @@index([organizationId, endsOn])
+}
+
+model Deadline {
+  id             String         @id @default(cuid())
+  organizationId String
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assetId        String
+  asset          Asset          @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  coverageId     String?
+  coverage       Coverage?      @relation(fields: [coverageId], references: [id], onDelete: Cascade)
+  kind           DeadlineKind
+  label          String         @db.VarChar(200)
+  dueOn          DateTime       @db.Date
+  status         DeadlineStatus @default(PLANNED)
+  reason         String?        @db.VarChar(500)
+  handledById    String?
+  handledAt      DateTime?
+  createdAt      DateTime       @default(now())
+
+  reminders Reminder[]
+
+  @@index([organizationId, status, dueOn])
+}
+
+model InterventionRequest {
+  id             String             @id @default(cuid())
+  organizationId String
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assetId        String
+  asset          Asset              @relation(fields: [assetId], references: [id], onDelete: NoAction)
+  requesterId    String?
+  requester      User?              @relation("InterventionRequester", fields: [requesterId], references: [id], onDelete: SetNull)
+  title          String             @db.VarChar(200)
+  descriptionEnc Bytes?
+  keyVersion     Int?
+  failureDate    DateTime           @db.Date
+  estimatedCost  Decimal?           @db.Decimal(12, 3)
+  actualCost     Decimal?           @db.Decimal(12, 3)
+  status         InterventionStatus @default(DRAFT)
+  /// Frozen at submission (R6): later coverage edits never rewrite this decision.
+  coveredById    String?
+  coveredBy      Coverage?          @relation(fields: [coveredById], references: [id], onDelete: SetNull)
+  underCoverage  Boolean?
+  autoApproved   Boolean            @default(false)
+  decidedById    String?
+  decidedAt      DateTime?
+  decisionNote   String?            @db.VarChar(500)
+  submittedAt    DateTime?
+  closedAt       DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  documents Document[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, assetId])
+}
+
+model Document {
+  id             String               @id @default(cuid())
+  organizationId String
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assetId        String?
+  asset          Asset?               @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  interventionId String?
+  intervention   InterventionRequest? @relation(fields: [interventionId], references: [id], onDelete: Cascade)
+  kind           DocumentKind
+  filename       String               @db.VarChar(200)
+  mimeType       String               @db.VarChar(100)
+  size           Int
+  /// File bytes encrypted with the organization's key.
+  contentEnc     Bytes
+  keyVersion     Int
+  uploadedById   String?
+  deletedAt      DateTime?
+  createdAt      DateTime             @default(now())
+
+  @@index([organizationId, interventionId])
+  @@index([organizationId, assetId])
 }

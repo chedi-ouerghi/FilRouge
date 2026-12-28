@@ -9,7 +9,7 @@ import { listNotes } from "@/lib/dal/notes";
 import { db } from "@/lib/db";
 import { EFFECT_LABEL, type NoteView } from "@/lib/note-view";
 import { radarKind, radarRows, radarStats } from "@/lib/radar";
-import { requireVaultUser } from "@/lib/session";
+import { requireVaultMember } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Radar" };
 
@@ -22,9 +22,10 @@ function PinnedValue({ note }: { note: NoteView }) {
 }
 
 export default async function RadarPage({ searchParams }: { searchParams: Promise<{ capture?: string }> }) {
-  const { user } = await requireVaultUser();
+  const { session, ctx } = await requireVaultMember();
+  const user = session.user;
   const [notes, prefs, sp] = await Promise.all([
-    listNotes(user.id),
+    listNotes(ctx),
     db.user.findUniqueOrThrow({ where: { id: user.id }, select: { reminderLeadDays: true, name: true } }),
     searchParams,
   ]);
