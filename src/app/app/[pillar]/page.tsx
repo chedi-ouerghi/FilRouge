@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { PillarBoard } from "@/components/PillarBoard";
 import { categoryFromSlug, PILLARS, type CategoryKey } from "@/lib/categories";
-import { listNotes } from "@/lib/dal/notes";
+import { allowedCategories, listNotes } from "@/lib/dal/notes";
 import { db } from "@/lib/db";
 import { PILLAR_FILTERS, type NoteView } from "@/lib/note-view";
 import { requireVaultMember } from "@/lib/session";
@@ -42,6 +42,8 @@ export default async function PillarPage({
   const category = categoryFromSlug((await params).pillar);
   if (!category) notFound();
   const { session, ctx } = await requireVaultMember();
+  // Health and People only exist in a personal space.
+  if (!allowedCategories(ctx).includes(category)) notFound();
   const user = session.user;
   const [notes, prefs, sp] = await Promise.all([
     listNotes(ctx, { category }),
