@@ -19,13 +19,15 @@ jobs:
     services:
       postgres:
         image: postgres:17-alpine
+        # The superuser is "postgres"; the app connects as "filrouge", a normal role, because
+        # superusers bypass row-level security and the tenant-isolation tests would pass for nothing.
         env:
-          POSTGRES_USER: filrouge
-          POSTGRES_PASSWORD: filrouge
-          POSTGRES_DB: filrouge
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
         ports: ["5433:5432"]
         options: >-
-          --health-cmd "pg_isready -U filrouge" --health-interval 5s --health-timeout 5s --health-retries 10
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -33,6 +35,14 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+
+      - name: Application database role (not a superuser, so RLS applies)
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -p 5433 -U postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE filrouge LOGIN PASSWORD 'filrouge' NOSUPERUSER CREATEDB" \
+            -c "CREATE DATABASE filrouge OWNER filrouge"
 
       - name: Throwaway secrets for this run
         run: |

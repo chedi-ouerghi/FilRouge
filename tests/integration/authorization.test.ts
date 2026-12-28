@@ -73,6 +73,11 @@ describe("authorization: user B can never touch user A's notes", () => {
 });
 
 describe("row-level security: the second barrier", () => {
+  it("runs as a role that RLS applies to (a superuser would bypass every policy)", async () => {
+    const [me] = await db.$queryRaw<{ rolsuper: boolean; rolbypassrls: boolean }[]>`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`;
+    expect(me).toEqual({ rolsuper: false, rolbypassrls: false });
+  });
+
   it("hides every tenant row from a query that has no organization", async () => {
     // A query outside withTenant/withSystem (a forgotten wrapper) sees nothing at all.
     expect(await db.note.count()).toBe(0);

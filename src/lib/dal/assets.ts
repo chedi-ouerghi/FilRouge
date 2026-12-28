@@ -451,3 +451,37 @@ export async function dashboard(ctx: TenantCtx) {
     };
   });
 }
+
+// ── export (R14: available during the deletion grace period) ────────────────
+
+/** The whole registry in clear JSON (documents listed, not embedded). Readers and auditors may export too. */
+export async function exportRegistry(ctx: TenantCtx) {
+  return withTenant(ctx, "data.export", async (tx) => {
+    const org = await tx.organization.findUniqueOrThrow({ where: { id: ctx.organizationId }, select: { name: true, timeZone: true, currency: true } });
+    const [sites, rows, requests] = await Promise.all([
+      tx.site.findMany({ where: { organizationId: ctx.organizationId }, select: { id: true, name: true, address: true, archivedAt: true } }),
+      tx.asset.findMany({ where: { organizationId: ctx.organizationId }, include: { coverages: true, deadlines: true, documents: { where: { deletedAt: null }, select: { id: true, kind: true, filename: true, size: true } } } }),
+      tx.interventionRequest.findMany({ where: { organizationId: ctx.organizationId }, select: { id: true, assetId: true, title: true, status: true, failureDate: true, estimatedCost: true, actualCost: true, underCoverage: true, autoApproved: true, submittedAt: true, closedAt: true } }),
+    ]);
+    const assetsOut = await Promise.all(
+      rows.map(async (a) => ({
+        id: a.id, name: a.name, reference: a.reference, serialNumber: a.serialNumber, supplier: a.supplier, status: a.status, siteId: a.siteId, ownerId: a.ownerId,
+        purchaseDate: a.purchaseDate ? isoDate(a.purchaseDate) : null,
+        notes: await openNotes(tx, a),
+        coverages: a.coverages.map((c) => ({ kind: c.kind, provider: c.provider, contractRef: c.contractRef, startsOn: isoDate(c.startsOn), endsOn: isoDate(c.endsOn), noticeDays: c.noticeDays, status: c.status })),
+        deadlines: a.deadlines.map((d) => ({ kind: d.kind, label: d.label, dueOn: isoDate(d.dueOn), status: d.status, reason: d.reason })),
+        documents: a.documents,
+      })),
+    );
+    await recordEvent(tx, ctx, { action: "registry.export", entity: "organization", entityId: ctx.organizationId, after: { assets: rows.length } });
+    return {
+      app: "filrouge-pro" as const,
+      version: 2 as const,
+      exportedAt: new Date().toISOString(),
+      organization: org,
+      sites,
+      assets: assetsOut,
+      interventions: requests.map((r) => ({ ...r, failureDate: isoDate(r.failureDate), estimatedCost: r.estimatedCost?.toString() ?? null, actualCost: r.actualCost?.toString() ?? null })),
+    };
+  }, { timeout: 60_000 });
+}

@@ -24,7 +24,10 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
           <span className="eyebrow">Registry</span>
           <h1 className="mt-2 text-[28px] font-semibold tracking-[-0.035em]">Equipment</h1>
         </div>
-        <Link href="/app/requests" className="btn btn-outline">Intervention requests</Link>
+        <div className="flex gap-2">
+          <a href="/api/export/registry" download className="btn btn-outline">Export</a>
+          <Link href="/app/requests" className="btn btn-outline">Intervention requests</Link>
+        </div>
       </div>
 
       <dl className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3.5">

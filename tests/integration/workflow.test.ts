@@ -2,13 +2,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as assets from "@/lib/dal/assets";
 import * as iv from "@/lib/dal/interventions";
 import { db } from "@/lib/db";
-import { isoDate } from "@/lib/dates";
+import { addDays, isoDate } from "@/lib/dates";
+import { todayIn } from "@/lib/schedule";
 import { withSystem, type TenantCtx } from "@/lib/tenancy";
 import { addMember, cleanup, ctxIn, makeOrg, makeUser, type TestUser } from "../helpers";
 
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]);
-const today = isoDate(new Date());
-const inDays = (n: number) => isoDate(new Date(Date.now() + n * 86_400_000));
+// Calendar days in the organization's time zone (Africa/Tunis), like the app computes them.
+const today = isoDate(todayIn("Africa/Tunis"));
+const inDays = (n: number) => isoDate(addDays(today, n));
 
 let owner: TestUser;
 let manager: TestUser;
@@ -275,6 +277,14 @@ describe("cross-organization attacks on the registry (R1)", () => {
     const solo = await makeUser("Solo");
     const { personal } = await import("../helpers");
     await expect(assets.createAsset(await personal(solo), { name: "x" })).rejects.toThrow("organization");
+  });
+
+  it("exports the registry for a viewer, without another organization's rows (R14)", async () => {
+    const file = await assets.exportRegistry(viewerCtx);
+    expect(file.version).toBe(2);
+    expect(file.assets.length).toBeGreaterThan(5);
+    expect(file.assets.some((a) => a.name === "Secret device")).toBe(true);
+    expect((await assets.exportRegistry(rivalCtx)).assets.some((a) => a.name === "Secret device")).toBe(false);
   });
 
   it("lets the owner see everything the dashboard shows", async () => {

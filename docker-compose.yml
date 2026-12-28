@@ -3,15 +3,18 @@ services:
   db:
     image: postgres:17-alpine
     environment:
-      POSTGRES_USER: filrouge
-      POSTGRES_PASSWORD: filrouge
-      POSTGRES_DB: filrouge
+      # Superuser for administration only. The app uses "filrouge", created by the init script as a
+      # normal role: superusers bypass row-level security.
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
     ports:
       - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./docker/init-app-role.sql:/docker-entrypoint-initdb.d/10-app-role.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U filrouge"]
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 3s
       timeout: 3s
       retries: 20
